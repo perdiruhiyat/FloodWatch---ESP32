@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FloodWatch — Sistem Pendeteksi Banjir</title>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Space+Mono:wght@400;700&display=swap"
+    rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.3.4/mqtt.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <div class="wrapper">
+
+    <!-- HEADER -->
+    <header>
+      <div class="logo-group">
+        <div class="logo-icon">🌊</div>
+        <div class="logo-text">
+          <h1>FLOODWATCH</h1>
+          <p>Sistem Monitoring Banjir Real-time · ESP32 D1R32</p>
+        </div>
+      </div>
+      <div class="header-right">
+        <div class="clock" id="clock">--:--:--</div>
+        <div class="status-badge disconnected" id="conn-badge">
+          <span class="status-dot"></span>
+          <span id="conn-text">OFFLINE</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- MQTT CONFIG BAR -->
+    <div class="config-bar">
+      <label>BROKER</label>
+      <input type="text" id="mqtt-host" value="wss://perdiruhiyat.cloud.shiftr.io" placeholder="wss://broker.shiftr.io">
+      <label>KEY</label>
+      <input type="text" id="mqtt-user" value="perdiruhiyat" placeholder="shiftr key">
+      <label>SECRET</label>
+      <input type="password" id="mqtt-pass" value="xSwW3LY1GZLlfLQ6" placeholder="shiftr secret">
+      <button class="btn-connect" onclick="toggleConnect()">▶ CONNECT</button>
+    </div>
+
+    <!-- ALERT BANNER -->
+    <div id="alert-banner">⚠ PERINGATAN BANJIR — LEVEL BAHAYA TERDETEKSI ⚠</div>
+
+    <!-- STATS ROW -->
+    <div class="stats-row" style="margin-bottom:20px">
+      <div class="stat-card s-aman">
+        <div class="sval" id="cnt-aman">0</div>
+        <div class="slabel">AMAN</div>
+      </div>
+      <div class="stat-card s-waspada">
+        <div class="sval" id="cnt-waspada">0</div>
+        <div class="slabel">WASPADA</div>
+      </div>
+      <div class="stat-card s-siaga">
+        <div class="sval" id="cnt-siaga">0</div>
+        <div class="slabel">SIAGA</div>
+      </div>
+      <div class="stat-card s-bahaya">
+        <div class="sval" id="cnt-bahaya">0</div>
+        <div class="slabel">BAHAYA</div>
+      </div>
+    </div>
+
+    <!-- MAIN GRID -->
+    <div class="main-grid">
+
+      <!-- LEFT: STATUS CARD -->
+      <div class="status-card">
+
+        <!-- Water Visualizer -->
+        <div class="card">
+          <div class="card-title">Level Air</div>
+          <div class="water-container" id="water-container">
+            <!-- Level markers -->
+            <div class="level-marker" style="bottom:25%;border-color:var(--col-aman);color:var(--col-aman)">
+              <span>AMAN ▸ 80cm</span>
+            </div>
+            <div class="level-marker" style="bottom:50%;border-color:var(--col-waspada);color:var(--col-waspada)">
+              <span>WASPADA ▸ 60cm</span>
+            </div>
+            <div class="level-marker" style="bottom:75%;border-color:var(--col-siaga);color:var(--col-siaga)">
+              <span>SIAGA ▸ 30cm</span>
+            </div>
+            <div class="water-fill" id="water-fill" style="height:5%;background:var(--col-aman)">
+              <div class="water-wave"></div>
+            </div>
+            <div class="water-label" id="water-label">0 cm</div>
+          </div>
+        </div>
+
+        <!-- Level Display -->
+        <div class="level-display" id="level-display">
+          <div class="level-label" id="level-label" style="color:var(--col-aman)">AMAN</div>
+          <div class="level-desc" id="level-desc">Tidak ada ancaman banjir</div>
+        </div>
+
+        <!-- Metrics -->
+        <div class="metric-row">
+          <div class="metric-box">
+            <div class="mval" id="dist-val">--</div>
+            <div class="mlabel">Jarak (cm)</div>
+          </div>
+          <div class="metric-box">
+            <div class="mval" id="height-val">--</div>
+            <div class="mlabel">Tinggi Air (cm)</div>
+          </div>
+        </div>
+
+        <!-- LEDs -->
+        <div class="card" style="padding:16px 20px">
+          <div class="card-title">Status LED</div>
+          <div class="leds-row">
+            <div class="led-item">
+              <div class="led-bulb" id="led-aman" style="color:var(--col-aman)"></div>
+              <div class="led-label">AMAN</div>
+            </div>
+            <div class="led-item">
+              <div class="led-bulb" id="led-waspada" style="color:var(--col-waspada)"></div>
+              <div class="led-label">WASPADA</div>
+            </div>
+            <div class="led-item">
+              <div class="led-bulb" id="led-siaga" style="color:var(--col-siaga)"></div>
+              <div class="led-label">SIAGA</div>
+            </div>
+            <div class="led-item">
+              <div class="led-bulb" id="led-bahaya" style="color:var(--col-bahaya)"></div>
+              <div class="led-label">BAHAYA</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Buzzer -->
+        <div class="buzzer-status">
+          <div class="buzzer-icon" id="buzzer-icon">🔕</div>
+          <div class="buzzer-text">
+            <strong id="buzzer-state">STANDBY</strong>
+            <span id="buzzer-muted-txt">Tidak ada peringatan aktif</span>
+          </div>
+          <button class="btn-mute" onclick="sendMuteCommand()" id="btn-mute">MUTE</button>
+        </div>
+      </div>
+
+      <!-- RIGHT COLUMN -->
+      <div class="right-col">
+
+        <!-- Chart -->
+        <div class="card chart-card">
+          <div class="card-title">Grafik Tinggi Air (Real-time)</div>
+          <canvas id="waterChart"></canvas>
+        </div>
+
+        <!-- Log -->
+        <div class="card log-card">
+          <div class="card-title">Log Sistem</div>
+          <div class="log-list" id="log-list"></div>
+        </div>
+
+        <!-- Raw JSON -->
+        <div class="card" style="padding:20px">
+          <div class="card-title">Payload Terakhir (MQTT)</div>
+          <pre id="raw-json"
+            style="font-size:11px;color:var(--text-muted);line-height:1.7;white-space:pre-wrap;word-break:break-all;">Menunggu data dari perangkat...</pre>
+        </div>
+
+      </div>
+    </div><!-- end main-grid -->
+
+  </div><!-- end wrapper -->
+
+  <script>
+    // ─── CLOCK ────────────────────────────────────────────
+    function updateClock() {
+      const now = new Date();
+      document.getElementById('clock').textContent =
+        now.toTimeString().slice(0, 8);
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    // ─── CHART SETUP ──────────────────────────────────────
+    const MAX_POINTS = 60;
+    const chartLabels = [];
+    const chartData = [];
+
+    const ctx = document.getElementById('waterChart').getContext('2d');
+    const waterChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: chartLabels,
+        datasets: [{
+          label: 'Tinggi Air (cm)',
+          data: chartData,
+          borderColor: '#00d4ff',
+          backgroundColor: 'rgba(0,212,255,0.08)',
+          borderWidth: 2,
+          pointRadius: 2,
+          pointBackgroundColor: '#00d4ff',
+          tension: 0.4,
+          fill: true,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: true,
+        animation: { duration: 300 },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#061828',
+            borderColor: '#0e3a58',
+            borderWidth: 1,
+            titleColor: '#00d4ff',
+            bodyColor: '#c8e8f8',
+          }
+        },
+        scales: {
+          x: {
+            grid: { color: 'rgba(14,58,88,0.4)', },
+            ticks: { color: '#4a7a9b', font: { family: 'Space Mono', size: 9 }, maxTicksLimit: 8 }
+          },
+          y: {
+            grid: { color: 'rgba(14,58,88,0.4)' },
+            ticks: { color: '#4a7a9b', font: { family: 'Space Mono', size: 9 } },
+            min: 0, max: 120,
+            // Draw threshold lines
+          }
+        }
+      }
+    });
+
+    // Add threshold annotations via plugin
+    const thresholdPlugin = {
+      id: 'thresholds',
+      afterDraw(chart) {
+        const { ctx, chartArea, scales } = chart;
+        if (!chartArea) return;
+        const thresholds = [
+          { y: 30, color: '#ff224455', label: 'BAHAYA' },
+          { y: 60, color: '#ff880055', label: 'SIAGA' },
+          { y: 80, color: '#ffe03355', label: 'WASPADA' },
+        ];
+        thresholds.forEach(t => {
+          const yPixel = scales.y.getPixelForValue(t.y);
+          ctx.save();
+          ctx.strokeStyle = t.color.replace('55', '88');
+          ctx.lineWidth = 1;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(chartArea.left, yPixel);
+          ctx.lineTo(chartArea.right, yPixel);
+          ctx.stroke();
+          ctx.restore();
+        });
+      }
+    };
+    Chart.register(thresholdPlugin);
+
+    // ─── COUNTERS ─────────────────────────────────────────
+    const counters = { AMAN: 0, WASPADA: 0, SIAGA: 0, BAHAYA: 0 };
+
+    // ─── UI UPDATE ─────────────────────────────────────────
+    function updateUI(data) {
+      const level = data.level || 'AMAN';
+      const dist = parseFloat(data.distance_cm || 0).toFixed(1);
+      const height = parseFloat(data.water_height_cm || 0).toFixed(1);
+      const muted = data.buzzer_muted;
+      const buzzerActive = data.buzzer_active || (level === 'BAHAYA' && !muted);
+
+      const colorMap = {
+        AMAN: { color: 'var(--col-aman)', desc: 'Tidak ada ancaman banjir', pct: 5 },
+        WASPADA: { color: 'var(--col-waspada)', desc: 'Waspadai kenaikan air', pct: 35 },
+        SIAGA: { color: 'var(--col-siaga)', desc: 'Siaga! Air mendekati batas kritis', pct: 65 },
+        BAHAYA: { color: 'var(--col-bahaya)', desc: '⚠ BANJIR TERDETEKSI!', pct: 90 },
+      };
+
+      const info = colorMap[level] || colorMap['AMAN'];
+
+      // Level label
+      document.getElementById('level-label').textContent = level;
+      document.getElementById('level-label').style.color = info.color;
+      document.getElementById('level-desc').textContent = info.desc;
+      document.getElementById('level-display').style.borderColor = info.color;
+      document.getElementById('level-display').style.boxShadow = `0 0 20px ${info.color}33`;
+
+      // Metrics
+      document.getElementById('dist-val').textContent = dist;
+      document.getElementById('height-val').textContent = height;
+
+      // Water fill
+      const fill = document.getElementById('water-fill');
+      fill.style.height = info.pct + '%';
+      fill.style.background = info.color;
+      document.getElementById('water-label').textContent = height + ' cm';
+
+      // LEDs
+      const ledMap = { AMAN: 0, WASPADA: 1, SIAGA: 2, BAHAYA: 3 };
+      const ledIds = ['led-aman', 'led-waspada', 'led-siaga', 'led-bahaya'];
+      const levelIdx = ledMap[level] ?? 0;
+      ledIds.forEach((id, i) => {
+        const el = document.getElementById(id);
+        if (i <= levelIdx) el.classList.add('on');
+        else el.classList.remove('on');
+      });
+
+      // Buzzer
+      const buzzerIcon = document.getElementById('buzzer-icon');
+      const buzzerState = document.getElementById('buzzer-state');
+      const buzzerMuteTxt = document.getElementById('buzzer-muted-txt');
+      if (buzzerActive) {
+        buzzerIcon.textContent = '🔔';
+        buzzerState.textContent = 'AKTIF';
+        buzzerState.style.color = 'var(--col-bahaya)';
+        buzzerMuteTxt.textContent = 'Alarm berbunyi — tekan button untuk mute';
+      } else if (muted) {
+        buzzerIcon.textContent = '🔇';
+        buzzerState.textContent = 'MUTED';
+        buzzerState.style.color = 'var(--col-waspada)';
+        buzzerMuteTxt.textContent = 'Alarm di-mute via button';
+      } else {
+        buzzerIcon.textContent = '🔕';
+        buzzerState.textContent = 'STANDBY';
+        buzzerState.style.color = 'var(--text-muted)';
+        buzzerMuteTxt.textContent = 'Tidak ada peringatan aktif';
+      }
+
+      // Alert banner
+      const banner = document.getElementById('alert-banner');
+      banner.style.display = (level === 'BAHAYA') ? 'block' : 'none';
+
+      // Counters
+      if (counters[level] !== undefined) {
+        counters[level]++;
+        document.getElementById('cnt-' + level.toLowerCase()).textContent = counters[level];
+      }
+
+      // Chart
+      const now = new Date().toTimeString().slice(3, 8);
+      if (chartLabels.length >= MAX_POINTS) { chartLabels.shift(); chartData.shift(); }
+      chartLabels.push(now);
+      chartData.push(parseFloat(height));
+      waterChart.data.datasets[0].borderColor = info.color;
+      waterChart.data.datasets[0].backgroundColor = info.color + '14';
+      waterChart.update();
+
+      // Raw JSON
+      document.getElementById('raw-json').textContent = JSON.stringify(data, null, 2);
+
+      // Log
+      addLog('MQTT', `${level} | Jarak: ${dist}cm | Air: ${height}cm`, levelColor(level));
+    }
+
+    function levelColor(level) {
+      const m = { AMAN: '#00ff88', WASPADA: '#ffe033', SIAGA: '#ff8800', BAHAYA: '#ff2244' };
+      return m[level] || '#4a7a9b';
+    }
+
+    function addLog(tag, msg, color = '#4a7a9b') {
+      const list = document.getElementById('log-list');
+      const now = new Date().toTimeString().slice(0, 8);
+      const entry = document.createElement('div');
+      entry.className = 'log-entry';
+      entry.innerHTML = `
+    <span class="log-time">${now}</span>
+    <span class="log-tag" style="background:${color}22;color:${color}">${tag}</span>
+    <span class="log-msg">${msg}</span>
+  `;
+      list.prepend(entry);
+      // Keep max 100 entries
+      while (list.children.length > 100) list.removeChild(list.lastChild);
+    }
+
+    // ─── MQTT ─────────────────────────────────────────────
+    let mqttClient = null;
+
+    function toggleConnect() {
+      if (mqttClient && mqttClient.connected) {
+        mqttClient.end();
+        return;
+      }
+      connectMQTT();
+    }
+
+    function connectMQTT() {
+      const host = document.getElementById('mqtt-host').value.trim();
+      const user = document.getElementById('mqtt-user').value.trim();
+      const pass = document.getElementById('mqtt-pass').value.trim();
+
+      if (!host) { addLog('ERR', 'Host MQTT kosong!', '#ff2244'); return; }
+
+      addLog('MQTT', `Menghubungkan ke ${host}...`, '#00d4ff');
+
+      const opts = {
+        clientId: 'floodwatch-dashboard-' + Math.random().toString(16).slice(2, 8),
+        clean: true,
+        reconnectPeriod: 5000,
+      };
+      if (user) opts.username = user;
+      if (pass) opts.password = pass;
+
+      try {
+        mqttClient = mqtt.connect(host, opts);
+      } catch (e) {
+        addLog('ERR', 'Gagal membuat koneksi: ' + e.message, '#ff2244');
+        return;
+      }
+
+      mqttClient.on('connect', () => {
+        setConnStatus(true);
+        addLog('MQTT', 'Terhubung! Subscribe ke /floodwatch/status', '#00ff88');
+        mqttClient.subscribe('/floodwatch/status', (err) => {
+          if (err) addLog('ERR', 'Gagal subscribe: ' + err.message, '#ff2244');
+        });
+      });
+
+      mqttClient.on('message', (topic, payload) => {
+        try {
+          const data = JSON.parse(payload.toString());
+          updateUI(data);
+        } catch (e) {
+          addLog('ERR', 'JSON parse error: ' + e.message, '#ff2244');
+        }
+      });
+
+      mqttClient.on('error', (err) => {
+        addLog('ERR', err.message, '#ff2244');
+        setConnStatus(false);
+      });
+
+      mqttClient.on('close', () => {
+        setConnStatus(false);
+        addLog('MQTT', 'Koneksi terputus.', '#ff8800');
+      });
+
+      mqttClient.on('reconnect', () => {
+        addLog('MQTT', 'Mencoba reconnect...', '#ffe033');
+      });
+    }
+
+    function setConnStatus(connected) {
+      const badge = document.getElementById('conn-badge');
+      const text = document.getElementById('conn-text');
+      if (connected) {
+        badge.className = 'status-badge connected';
+        text.textContent = 'ONLINE';
+        document.querySelector('.btn-connect').textContent = '⏹ DISCONNECT';
+      } else {
+        badge.className = 'status-badge disconnected';
+        text.textContent = 'OFFLINE';
+        document.querySelector('.btn-connect').textContent = '▶ CONNECT';
+      }
+    }
+
+    function sendMuteCommand() {
+      if (!mqttClient || !mqttClient.connected) {
+        addLog('ERR', 'Tidak terhubung ke MQTT!', '#ff2244');
+        return;
+      }
+      const payload = JSON.stringify({ command: 'mute_buzzer' });
+      mqttClient.publish('/floodwatch/command', payload);
+      addLog('CMD', 'Perintah mute buzzer dikirim', '#ff8800');
+    }
+
+    // ─── DEMO SIMULATION (jika tidak ada perangkat) ───────
+    // Uncomment blok ini untuk simulasi data demo:
+    /*
+    setInterval(() => {
+      const dist = 15 + Math.random() * 100;
+      const height = Math.max(0, 120 - dist);
+      let level = 'AMAN';
+      if (dist <= 30) level = 'BAHAYA';
+      else if (dist <= 60) level = 'SIAGA';
+      else if (dist <= 80) level = 'WASPADA';
+      updateUI({
+        device_id: 'floodwatch-esp32',
+        timestamp: Date.now(),
+        distance_cm: dist.toFixed(1),
+        water_height_cm: height.toFixed(1),
+        level: level,
+        level_code: ['AMAN','WASPADA','SIAGA','BAHAYA'].indexOf(level),
+        buzzer_muted: false,
+        buzzer_active: level === 'BAHAYA',
+      });
+    }, 1000);
+    */
+
+    // Init log
+    addLog('SYS', 'FloodWatch Dashboard dimuat. Masukkan kredensial MQTT lalu tekan CONNECT.', '#00d4ff');
+  </script>
+</body>
+
+</html>
